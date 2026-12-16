@@ -1,0 +1,116 @@
+# 0 Environment, working directory, and packages----
+# Clean the environment
+rm(list = ls())
+
+# Set the working directory
+mypath <- dirname(rstudioapi::getSourceEditorContext()$path)
+setwd(mypath)
+
+# Install the packages
+if(!require(pacman))install.packages("pacman")
+library(pacman)
+p_load(rio,tidyverse,table1,skimr,dplyr,tidyr)
+
+file.date <- format(Sys.Date(), "%Y%m%d")
+file.time <- format(Sys.time(), "%H%M%S")
+project <- 'Fs'
+PI <- 'WKX'
+file.suffix <- paste0(project, '_', PI, '_', file.date, '_', file.time)
+
+# 1 Data preparation----
+list.files()
+data <- import("20251213_Stat_data.xlsx")
+names(data)
+factor.col.names <- c("Sex", "Location", "Pathology", "Manufacturer" ,
+                      "ManufacturerModelName", "GroundTruth_Class",
+                      "AI_Class" , "FS_Class"  )
+data[,factor.col.names] <- lapply(data[,factor.col.names], as.factor)
+numeric.col.names <- c("Age","MaxDiameter", "Volume" ,"SliceThickness","KVP",                  
+                       "XrayTubeCurrent" , "ExposureTime","Exposure" ,"SpiralPitchFactor", "AI_Prob" )
+data[,numeric.col.names] <- lapply(data[,numeric.col.names], as.numeric)
+
+
+# 3 Test the normal distribution of Age----
+## 3.1 QQ plot----
+for (i in 1:length(numeric.col.names)) {
+  y <- data[,numeric.col.names[i]]
+  yname <- numeric.col.names[i]
+  variable.number <- length(numeric.col.names)
+  qqnorm(y, 
+         main = paste(variable.number,'-',i,' ','Normal Q-Q Plot For ', yname),
+         xlab = 'Theoretical Quantiles', 
+         ylab = 'Sample Quantiles',
+         plot.it = TRUE)
+  qqline(y, col = 'Purple', lwd = 3)
+}
+
+
+## 3.2 KS test (Kolmogorov-Smirnov) ----
+# large sample size
+KStest <- NA
+Var.name <- NA
+for (i in 1:length(numeric.col.names)) {
+  Var <- data[,numeric.col.names[i]]
+  Var.name[i] <- numeric.col.names[i]
+  test <- ks.test(Var,'pnorm')
+  KStest[i] <- test$p.value
+}
+output <- rbind(Var.name, KStest)
+table_KStest <- t(output)
+
+file.type <- 'norm_test'
+write.csv(table_KStest,
+          paste0('table_x_', file.type,'_', file.suffix, '.csv'))
+
+# 4 Tables----
+attach(data)
+units(data$Age) <- 'year'
+units(data$MaxDiameter) <- 'mm'
+units(data$Volume) <- 'cm3'
+
+rndr <- function(x,name,...){
+  if(!is.numeric(x))return(render.categorical.default(x))
+  what <- switch(name,
+                 Age ="Median [Q1, Q3]",
+                 MaxDiameter = "Median [Q1, Q3]",
+                 Volume = "Median [Q1, Q3]")
+  parse.abbrev.render.code(c("", what))(x)
+}
+
+pvalue <- function(x, ...) {
+  y <- unlist(x)
+  g <- factor(rep(1:length(x), times=sapply(x, length)))
+  if (is.numeric(y)) {
+    p <- wilcox.test(y ~ g)$p.value
+  } else {
+    p <- chisq.test(table(y, g))$p.value
+  }
+  c("", sub("<", "&lt;", format.pval(p, digits=3, eps=0.001)))
+}
+
+## 4.1 All data set----
+table_1 <- table1(~ Age +
+                    Sex +
+                    Location +
+                    MaxDiameter +
+                    Volume  +
+                    FS_Class
+                  |GroundTruth_Class,
+                  data = data[,c(factor.col.names, numeric.col.names)],
+                  # extra.col = list("P value"=pvalue),
+                  overall = ,
+                  render = rndr)
+table_1
+
+table_2 <- table1(~ Age +
+                    Sex +
+                    Location +
+                    MaxDiameter +
+                    Volume  +
+                    FS_Class
+                  |Pathology,
+                  data = data[,c(factor.col.names, numeric.col.names)],
+                  # extra.col = list("P value"=pvalue),
+                  overall = F,
+                  render = rndr)
+table_2
